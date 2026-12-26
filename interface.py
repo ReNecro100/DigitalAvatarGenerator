@@ -3,21 +3,21 @@ from torchvision import transforms
 from PIL import Image
 import os
 import torchvision.utils as vutils
-from train.models.generator import ResNetGenerator
-from train.train_coeffs import DEVICE
+from train.models.generator import ResnetGenerator
+from train.train_coeffs import *
 
 
-def test_model(image_path, output_path=r"checkpoints\aw2.png"):
+def test_model(image_path, output_path=r"checkpoints\pepenos2.png"):
     # 1. Создаем генератор и загружаем веса
-    model = ResNetGenerator().to(DEVICE)
+    model = ResnetGenerator(input_nc=3, output_nc=3, ngf=64, n_blocks=N_RES, img_size=IMG_SIZE, light=LIGHT).to(DEVICE)
 
     # Ищем файл весов (если сохранял с эпохами, берем последний)
-    weights_path = "checkpoints/G_model_epoch40.pth"  # или G_epoch_10.pth
+    weights_path = "checkpoints/checkpoint_epoch_45.pth"  # или G_epoch_10.pth
     if not os.path.exists(weights_path):
         print(f"Ошибка: Файл {weights_path} не найден!")
         return
 
-    model.load_state_dict(torch.load(weights_path, map_location=DEVICE))
+    model.load_state_dict(torch.load(weights_path, map_location=DEVICE)['genA2B'])
     model.eval()  # Переводим в режим тестирования
 
     # 2. Подготовка картинки (те же трансформации, что и при обучении!)
@@ -32,7 +32,7 @@ def test_model(image_path, output_path=r"checkpoints\aw2.png"):
 
     # 3. Генерация
     with torch.no_grad():
-        output_tensor, _ = model(input_tensor)
+        output_tensor, _, _ = model(input_tensor)
 
     # 4. Сохранение результата (переводим из [-1, 1] обратно в [0, 1])
     vutils.save_image(output_tensor, output_path, normalize=True)
@@ -41,5 +41,5 @@ def test_model(image_path, output_path=r"checkpoints\aw2.png"):
 
 if __name__ == "__main__":
     # Укажи путь к любому фото (например, из датасета FFHQ)
-    test_image = r"checkpoints\aw.png"
-    test_model(test_image)
+    test_image = r"checkpoints\pepenos"
+    test_model(test_image+".jpg", test_image+"2.png")

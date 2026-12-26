@@ -1,0 +1,1 @@
+checkpoints_dir = "D:\Programming\PyCharm 2025.1.1.1\PROJECTS\DigitalAvatarGenerator\checkpoints"

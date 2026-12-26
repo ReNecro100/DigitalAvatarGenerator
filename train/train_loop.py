@@ -69,7 +69,7 @@ if __name__ == '__main__':
         # Создаем бесконечные итераторы для батчей
         loader_X = iter(real_photos_dataloader)
         loader_Y = iter(cartoon_dataloader)
-        max_batches = 20 #min(len(real_photos_dataloader), len(cartoon_dataloader))
+        max_batches = min(len(real_photos_dataloader), len(cartoon_dataloader))
 
         for _ in tqdm(range(max_batches)):
             # Получаем батчи (real_A = селфи, real_B = аниме)
