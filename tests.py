@@ -1,7 +1,7 @@
 import torch
 from torchvision import transforms
 from PIL import Image
-from train.models.generator import ResNetGenerator
+#from train.models.generator import ResNetGenerator
 from train.train_coeffs import DEVICE
 
 model = ResNetGenerator().to(DEVICE)

@@ -1,45 +1,118 @@
-import torch
-from torchvision import transforms
-from PIL import Image
 import os
-import torchvision.utils as vutils
+import subprocess
+import cv2
+import numpy as np
+import torch
+import torchaudio
+import imageio_ffmpeg
+
+from tts.tts_infer import AvatarTTS
+from lipsync.train.model import Wav2Lip128
+# ЗАМЕНИ НА СВОЙ ИМПОРТ U-GAT-IT:
 from train.models.generator import ResnetGenerator
-from train.train_coeffs import *
 
+class DigitalAvatarPipeline:
+    """Сквозной пайплайн генерации говорящего аниме-аватара из фото и текста."""
 
-def test_model(image_path, output_path=r"checkpoints\pepenos2.png"):
-    # 1. Создаем генератор и загружаем веса
-    model = ResnetGenerator(input_nc=3, output_nc=3, ngf=64, n_blocks=N_RES, img_size=IMG_SIZE, light=LIGHT).to(DEVICE)
+    def __init__(self, tts_weights: str, lipsync_weights: str, ugatit_weights: str):
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Ищем файл весов (если сохранял с эпохами, берем последний)
-    weights_path = "checkpoints/checkpoint_epoch_45.pth"  # или G_epoch_10.pth
-    if not os.path.exists(weights_path):
-        print(f"Ошибка: Файл {weights_path} не найден!")
-        return
+        # 1. Инициализация TTS
+        self.tts = AvatarTTS(weights_path=tts_weights, device=str(self.device))
 
-    model.load_state_dict(torch.load(weights_path, map_location=DEVICE)['genA2B'])
-    model.eval()  # Переводим в режим тестирования
+        # 2. Инициализация Wav2Lip128
+        self.lipsync = Wav2Lip128().to(self.device)
+        self.lipsync.load_state_dict(torch.load(lipsync_weights, map_location=self.device))
+        self.lipsync.eval()
 
-    # 2. Подготовка картинки (те же трансформации, что и при обучении!)
-    tf = transforms.Compose([
-        transforms.Resize((128, 128)),
-        transforms.ToTensor(),
-        transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
-    ])
+        # 3. Инициализация U-GAT-IT (6 блоков, 128x128)
+        self.ugatit = ResnetGenerator(input_nc=3, output_nc=3, ngf=64, n_blocks=6, img_size=128).to(self.device)
+        ckpt = torch.load(ugatit_weights, map_location=self.device)
+        self.ugatit.load_state_dict(ckpt["genA2B"] if "genA2B" in ckpt else ckpt)
+        self.ugatit.eval()
 
-    img = Image.open(image_path).convert("RGB")
-    input_tensor = tf(img).unsqueeze(0).to(DEVICE)  # Добавляем размерность батча (1, 3, 128, 128)
+        # Мел-преобразование строго под параметры обучения Wav2Lip128 (16 кГц)
+        self.mel_transform = torchaudio.transforms.MelSpectrogram(
+            sample_rate=16000, n_fft=800, win_length=800, hop_length=200,
+            n_mels=80, f_min=55.0, f_max=7600.0
+        ).to(self.device)
 
-    # 3. Генерация
-    with torch.no_grad():
-        output_tensor, _, _ = model(input_tensor)
+    def create_avatar_video(self, photo_path: str, text: str, output_mp4: str = "final_avatar.mp4") -> str:
+        """
+        Полный цикл: Текст -> Аудио -> Анимация губ -> Аниме-стилизация -> MP4.
+        """
+        if not os.path.exists(photo_path):
+            raise FileNotFoundError(f"Изображение не найдено: {photo_path}")
 
-    # 4. Сохранение результата (переводим из [-1, 1] обратно в [0, 1])
-    vutils.save_image(output_tensor, output_path, normalize=True)
-    print(f"✅ Результат сохранен в {output_path}")
+        # Шаг 1: Синтез речи
+        temp_wav = "temp_speech.wav"
+        _, waveform_16k = self.tts.synthesize(text=text, output_wav_path=temp_wav)
 
+        # Убираем фоновый гул Griffin-Lim и усиливаем пики речи для чёткой работы Wav2Lip128
+        waveform_16k = waveform_16k / (torch.max(torch.abs(waveform_16k)) + 1e-6)  # Нормализация в [-1, 1]
+        # Всё, что тише 15% от пика — обнуляем (делаем настоящую тишину в паузах)
+        waveform_16k = torch.where(torch.abs(waveform_16k) < 0.15, torch.zeros_like(waveform_16k), waveform_16k)
+        # Нелинейно усиливаем громкие гласные (компрессия/экспандер)
+        waveform_16k = torch.sign(waveform_16k) * (torch.abs(waveform_16k) ** 0.7)
+
+        # Шаг 2: Подготовка фото [1, 6, 128, 128]
+        img_bgr = cv2.imread(photo_path)
+        if img_bgr is None:
+            raise ValueError("Не удалось прочитать изображение.")
+        img_rgb = cv2.cvtColor(cv2.resize(img_bgr, (128, 128)), cv2.COLOR_BGR2RGB)
+        ref_tensor = torch.from_numpy(img_rgb).permute(2, 0, 1).float().unsqueeze(0).to(self.device) / 255.0
+
+        masked_tensor = ref_tensor.clone()
+        masked_tensor[:, :, 64:, :] = 0.0
+        face_input = torch.cat([masked_tensor, ref_tensor], dim=1)
+
+        # Шаг 3: Покадровая генерация (Wav2Lip128 -> U-GAT-IT)
+        mel = torch.log(torch.clamp(self.mel_transform(waveform_16k), min=1e-5))
+        num_frames = max(1, int(mel.shape[2] / 3.2))
+
+        temp_video = "temp_video.mp4"
+        writer = cv2.VideoWriter(temp_video, cv2.VideoWriter_fourcc(*"mp4v"), 25, (128, 128))
+
+        with torch.no_grad():
+            for frame_idx in range(num_frames):
+                mel_center = int(frame_idx * 3.2)
+                start_step = max(0, mel_center - 8)
+                mel_crop = mel[:, :, start_step:start_step + 16]
+                if mel_crop.shape[2] < 16:
+                    mel_crop = torch.nn.functional.pad(mel_crop, (0, 16 - mel_crop.shape[2]))
+
+                talking_face = self.lipsync(mel_crop.unsqueeze(0), face_input)
+                ugatit_out = self.ugatit(talking_face * 2.0 - 1.0)
+                if isinstance(ugatit_out, tuple):
+                    ugatit_out = ugatit_out[0]
+
+                anime_frame = ((ugatit_out.squeeze(0).permute(1, 2, 0).cpu().numpy() + 1.0) / 2.0 * 255.0)
+                writer.write(cv2.cvtColor(anime_frame.clip(0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR))
+
+        writer.release()
+
+        # Шаг 4: Финальная сборка MP4 со звуком (MP3/44.1кГц для совместимости с Windows)
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        subprocess.run([
+            ffmpeg_exe, "-y", "-i", temp_video, "-i", temp_wav,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-af", "dynaudnorm", "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+            "-shortest", output_mp4
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+        os.remove(temp_video)
+        os.remove(temp_wav)
+        return output_mp4
 
 if __name__ == "__main__":
-    # Укажи путь к любому фото (например, из датасета FFHQ)
-    test_image = r"checkpoints\pepenos"
-    test_model(test_image+".jpg", test_image+"2.png")
+    main_dir = "D:\Programming\PyCharm 2025.1.1.1\PROJECTS\DigitalAvatarGenerator\checkpoints"
+    digital_avatar_pipeline = DigitalAvatarPipeline(
+        os.path.join(main_dir, "tacotron2_ruslan_best.pth"),
+        os.path.join(main_dir, "wav2lip_128_best.pth"),
+        os.path.join(main_dir, "checkpoint_epoch_45.pth"),
+    )
+    digital_avatar_pipeline.create_avatar_video(
+        os.path.join(main_dir, "aw.png"),
+        "я очень хочу съесть булочки",
+    )
