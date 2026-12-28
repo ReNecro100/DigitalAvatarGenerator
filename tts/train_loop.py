@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader, random_split
 import torchaudio
 import matplotlib.pyplot as plt
 
-from tts.train_coeffs import checkpoints_dir
+import tts.train_coeffs as train_coeffs
 from tts.data.dataset import RuslanTTSDataset, tacotron2_collate_fn, SYMBOLS
 
 class Tacotron2Loss(nn.Module):
@@ -41,10 +41,10 @@ def train_tts():
     train_ds, val_ds = random_split(dataset, [train_size, val_size])
 
     train_loader = DataLoader(
-        train_ds, batch_size=32, shuffle=True, collate_fn=tacotron2_collate_fn, num_workers=2, pin_memory=True
+        train_ds, batch_size=train_coeffs.BATCH_SIZE, shuffle=True, collate_fn=tacotron2_collate_fn, num_workers=2, pin_memory=True
     )
     val_loader = DataLoader(
-        val_ds, batch_size=32, shuffle=False, collate_fn=tacotron2_collate_fn, num_workers=2, pin_memory=True
+        val_ds, batch_size=train_coeffs.BATCH_SIZE, shuffle=False, collate_fn=tacotron2_collate_fn, num_workers=2, pin_memory=True
     )
 
     # Инициализация эталонного Tacotron 2 с нуля под размер нашего словаря SYMBOLS
@@ -54,11 +54,13 @@ def train_tts():
         decoder_max_step=1000
     ).to(device)
 
+    model.load_state_dict(torch.load(os.path.join(train_coeffs.CHECKPOINT_DIR,"tacotron2_ruslan_best.pth")))
+
     criterion = Tacotron2Loss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-6)
+    optimizer = torch.optim.Adam(model.parameters(), lr=5e-4, weight_decay=1e-6)
     scaler = torch.amp.GradScaler("cuda")  # Смешанная точность FP16 для ускорения на RTX 5060
 
-    epochs = 60
+    epochs = train_coeffs.EPOCHS
     train_losses, val_losses = [], []
     best_val_loss = float("inf")
 
@@ -110,7 +112,7 @@ def train_tts():
 
         if avg_val < best_val_loss:
             best_val_loss = avg_val
-            torch.save(model.state_dict(), os.path.join(checkpoints_dir,"tacotron2_ruslan_best.pth"))
+            torch.save(model.state_dict(), os.path.join(train_coeffs.CHECKPOINT_DIR,"tacotron2_ruslan_best.pth"))
 
     # График обучения для отчёта (Критерий Б4)
     plt.figure(figsize=(8, 5))

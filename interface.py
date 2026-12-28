@@ -49,11 +49,11 @@ class DigitalAvatarPipeline:
         _, waveform_16k = self.tts.synthesize(text=text, output_wav_path=temp_wav)
 
         # Убираем фоновый гул Griffin-Lim и усиливаем пики речи для чёткой работы Wav2Lip128
-        waveform_16k = waveform_16k / (torch.max(torch.abs(waveform_16k)) + 1e-6)  # Нормализация в [-1, 1]
+        # waveform_16k = waveform_16k / (torch.max(torch.abs(waveform_16k)) + 1e-6)  # Нормализация в [-1, 1]
         # Всё, что тише 15% от пика — обнуляем (делаем настоящую тишину в паузах)
-        waveform_16k = torch.where(torch.abs(waveform_16k) < 0.15, torch.zeros_like(waveform_16k), waveform_16k)
+        # waveform_16k = torch.where(torch.abs(waveform_16k) < 0.15, torch.zeros_like(waveform_16k), waveform_16k)
         # Нелинейно усиливаем громкие гласные (компрессия/экспандер)
-        waveform_16k = torch.sign(waveform_16k) * (torch.abs(waveform_16k) ** 0.7)
+        # waveform_16k = torch.sign(waveform_16k) * (torch.abs(waveform_16k) ** 0.7)
 
         # Шаг 2: Подготовка фото [1, 6, 128, 128]
         img_bgr = cv2.imread(photo_path)
@@ -114,5 +114,5 @@ if __name__ == "__main__":
     )
     digital_avatar_pipeline.create_avatar_video(
         os.path.join(main_dir, "aw.png"),
-        "я очень хочу съесть булочки",
+        "Доброе утро, голос у аватар всё ещё как у робота из преисподнии, но... Чуть лучше",
     )
