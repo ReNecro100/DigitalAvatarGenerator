@@ -1,4 +1,3 @@
-import torch
 import torch.nn as nn
 import itertools
 from torchvision import transforms
@@ -6,10 +5,10 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 import os
 
-from data.datasets.dired_dataset import DiredDataset
-from train.models.discriminator import Discriminator
-from train.models.generator import ResnetGenerator
-from train.models.AdaILN import RhoClipper
+from photo2anime.data.datasets.dired_dataset import DiredDataset
+from photo2anime.train.models.discriminator import Discriminator
+from photo2anime.train.models.generator import ResnetGenerator
+from photo2anime.train.models.AdaILN import RhoClipper
 from train_coeffs import *
 
 if __name__ == '__main__':

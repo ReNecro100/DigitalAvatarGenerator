@@ -1,0 +1,3 @@
+CHECKPOINT_DIR = "/checkpoints"
+BATCH_SIZE = 16
+EPOCHS = 60

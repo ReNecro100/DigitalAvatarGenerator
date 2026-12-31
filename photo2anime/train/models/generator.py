@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from train.models.AdaILN import adaILN, ILN
+from photo2anime.train.models.AdaILN import adaILN, ILN
 
 
 class ResnetBlock(nn.Module):

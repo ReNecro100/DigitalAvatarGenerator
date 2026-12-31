@@ -9,12 +9,18 @@ import imageio_ffmpeg
 from tts.tts_infer import AvatarTTS
 from lipsync.train.model import Wav2Lip128
 # ЗАМЕНИ НА СВОЙ ИМПОРТ U-GAT-IT:
-from train.models.generator import ResnetGenerator
+from photo2anime.train.models.generator import ResnetGenerator
 
 class DigitalAvatarPipeline:
     """Сквозной пайплайн генерации говорящего аниме-аватара из фото и текста."""
 
     def __init__(self, tts_weights: str, lipsync_weights: str, ugatit_weights: str):
+        """
+        Создание параметров и моделей класса
+        :param tts_weights: путь весов для модуля TTS (архитектура Tacotron2)
+        :param lipsync_weights: путь весов для модуля lipsync (архитектура Wav2Lip)
+        :param ugatit_weights: путь весов для модуля photo2anime (архитектура U-GAT-IT)
+        """
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # 1. Инициализация TTS
@@ -37,28 +43,60 @@ class DigitalAvatarPipeline:
             n_mels=80, f_min=55.0, f_max=7600.0
         ).to(self.device)
 
-    def create_avatar_video(self, photo_path: str, text: str, output_mp4: str = "final_avatar.mp4") -> str:
+    def synthesize(self, text: str):
         """
-        Полный цикл: Текст -> Аудио -> Анимация губ -> Аниме-стилизация -> MP4.
-        """
-        if not os.path.exists(photo_path):
-            raise FileNotFoundError(f"Изображение не найдено: {photo_path}")
-
-        # Шаг 1: Синтез речи
+            Синтез речи
+            :param text: текст, который нужно озвучить
+            :return: аудио-файл в формате .wav с озвученным текстом
+            """
         temp_wav = "temp_speech.wav"
         _, waveform_16k = self.tts.synthesize(text=text, output_wav_path=temp_wav)
 
+        with open(temp_wav, "rb") as f:
+            audio_bytes = f.read()
+
+        if os.path.exists(temp_wav):
+            os.remove(temp_wav)
+
         # Убираем фоновый гул Griffin-Lim и усиливаем пики речи для чёткой работы Wav2Lip128
-        # waveform_16k = waveform_16k / (torch.max(torch.abs(waveform_16k)) + 1e-6)  # Нормализация в [-1, 1]
+        waveform_16k = waveform_16k / (torch.max(torch.abs(waveform_16k)) + 1e-6)  # Нормализация в [-1, 1]
         # Всё, что тише 15% от пика — обнуляем (делаем настоящую тишину в паузах)
-        # waveform_16k = torch.where(torch.abs(waveform_16k) < 0.15, torch.zeros_like(waveform_16k), waveform_16k)
+        waveform_16k = torch.where(torch.abs(waveform_16k) < 0.15, torch.zeros_like(waveform_16k), waveform_16k)
         # Нелинейно усиливаем громкие гласные (компрессия/экспандер)
         # waveform_16k = torch.sign(waveform_16k) * (torch.abs(waveform_16k) ** 0.7)
 
-        # Шаг 2: Подготовка фото [1, 6, 128, 128]
+        return {
+            "waveform": waveform_16k,
+            "audio": audio_bytes
+        }
+
+    def photo_prep(self, photo_path: str):
+        """
+        Подготовка фото к генерации видео (поиск лица, уменьшение)
+        :param photo_path: путь к фото
+        :return: байты обработанного фото
+        """
         img_bgr = cv2.imread(photo_path)
         if img_bgr is None:
             raise ValueError("Не удалось прочитать изображение.")
+
+        # Локализация лица встроенным детектором OpenCV
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
+
+        if len(faces) > 0:
+            # Берём самое крупное найденное лицо и добавляем отступ 30% для причёски и шеи
+            x, y, w, h = max(faces, key=lambda rect: rect[2] * rect[3])
+            pad_w, pad_h = int(w * 0.15), int(h * 0.15)
+            img_h, img_w, _ = img_bgr.shape
+
+            x1 = max(0, x - pad_w)
+            y1 = max(0, y - pad_h)
+            x2 = min(img_w, x + w + pad_w)
+            y2 = min(img_h, y + h + pad_h)
+            img_bgr = img_bgr[y1:y2, x1:x2]
+
         img_rgb = cv2.cvtColor(cv2.resize(img_bgr, (128, 128)), cv2.COLOR_BGR2RGB)
         ref_tensor = torch.from_numpy(img_rgb).permute(2, 0, 1).float().unsqueeze(0).to(self.device) / 255.0
 
@@ -66,8 +104,26 @@ class DigitalAvatarPipeline:
         masked_tensor[:, :, 64:, :] = 0.0
         face_input = torch.cat([masked_tensor, ref_tensor], dim=1)
 
+        return face_input
+    def create_avatar_video(self, photo_path: str, text: str) -> bytes:
+        """
+    Создание цифрового аватара (анимешная версия человека что-то говорит)
+    :param photo: фото пользователя, на основе которого будет создаваться аватар
+    :param text: текст, который прочитает аватар
+    :return: видео, где анимешная версия человека что-то говорит
+    """
+
+        # Шаг 1: Синтез речи
+        synthesized_speech = self.synthesize(text)
+        temp_wav = "temp_speech.wav"
+        with open(temp_wav, "wb") as f:
+            f.write(synthesized_speech['audio'])
+
+        # Шаг 2: Подготовка фото [1, 6, 128, 128]
+        face_input = self.photo_prep(photo_path)
+
         # Шаг 3: Покадровая генерация (Wav2Lip128 -> U-GAT-IT)
-        mel = torch.log(torch.clamp(self.mel_transform(waveform_16k), min=1e-5))
+        mel = torch.log(torch.clamp(self.mel_transform(synthesized_speech['waveform']), min=1e-5))
         num_frames = max(1, int(mel.shape[2] / 3.2))
 
         temp_video = "temp_video.mp4"
@@ -92,6 +148,8 @@ class DigitalAvatarPipeline:
         writer.release()
 
         # Шаг 4: Финальная сборка MP4 со звуком (MP3/44.1кГц для совместимости с Windows)
+        output_mp4 = "temp_output_video.mp4"
+
         ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
         subprocess.run([
             ffmpeg_exe, "-y", "-i", temp_video, "-i", temp_wav,
@@ -101,18 +159,11 @@ class DigitalAvatarPipeline:
             "-shortest", output_mp4
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
-        os.remove(temp_video)
-        os.remove(temp_wav)
-        return output_mp4
+        with open(output_mp4, "rb") as f:
+            video_bytes = f.read()
 
-if __name__ == "__main__":
-    main_dir = "D:\Programming\PyCharm 2025.1.1.1\PROJECTS\DigitalAvatarGenerator\checkpoints"
-    digital_avatar_pipeline = DigitalAvatarPipeline(
-        os.path.join(main_dir, "tacotron2_ruslan_best.pth"),
-        os.path.join(main_dir, "wav2lip_128_best.pth"),
-        os.path.join(main_dir, "checkpoint_epoch_45.pth"),
-    )
-    digital_avatar_pipeline.create_avatar_video(
-        os.path.join(main_dir, "aw.png"),
-        "Доброе утро, голос у аватар всё ещё как у робота из преисподнии, но... Чуть лучше",
-    )
+        for path in (temp_video, temp_wav, output_mp4):
+            if os.path.exists(path):
+                os.remove(path)
+
+        return video_bytes

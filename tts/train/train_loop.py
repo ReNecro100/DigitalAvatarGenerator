@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader, random_split
 import torchaudio
 import matplotlib.pyplot as plt
 
-import tts.train_coeffs as train_coeffs
+import tts.train.train_coeffs as train_coeffs
 from tts.data.dataset import RuslanTTSDataset, tacotron2_collate_fn, SYMBOLS
 
 class Tacotron2Loss(nn.Module):
@@ -54,7 +54,7 @@ def train_tts():
         decoder_max_step=1000
     ).to(device)
 
-    model.load_state_dict(torch.load(os.path.join(train_coeffs.CHECKPOINT_DIR,"tacotron2_ruslan_best.pth")))
+    model.load_state_dict(torch.load(os.path.join(train_coeffs.CHECKPOINT_DIR, "tacotron2_ruslan_best.pth")))
 
     criterion = Tacotron2Loss()
     optimizer = torch.optim.Adam(model.parameters(), lr=5e-4, weight_decay=1e-6)
@@ -112,7 +112,7 @@ def train_tts():
 
         if avg_val < best_val_loss:
             best_val_loss = avg_val
-            torch.save(model.state_dict(), os.path.join(train_coeffs.CHECKPOINT_DIR,"tacotron2_ruslan_best.pth"))
+            torch.save(model.state_dict(), os.path.join(train_coeffs.CHECKPOINT_DIR, "tacotron2_ruslan_best.pth"))
 
     # График обучения для отчёта (Критерий Б4)
     plt.figure(figsize=(8, 5))
