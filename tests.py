@@ -2,7 +2,7 @@ import torch
 from torchvision import transforms
 from PIL import Image
 #from train.models.generator import ResNetGenerator
-from train.train_coeffs import DEVICE
+from photo2anime.train.train_coeffs import DEVICE
 
 model = ResNetGenerator().to(DEVICE)
 model.load_state_dict(torch.load("checkpoints/G_model.pth", map_location=DEVICE))
