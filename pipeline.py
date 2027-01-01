@@ -91,12 +91,6 @@ class DigitalAvatarPipeline:
             pad_w, pad_h = int(w * 0.15), int(h * 0.15)
             img_h, img_w, _ = img_bgr.shape
 
-            x1 = max(0, x - pad_w)
-            y1 = max(0, y - pad_h)
-            x2 = min(img_w, x + w + pad_w)
-            y2 = min(img_h, y + h + pad_h)
-            img_bgr = img_bgr[y1:y2, x1:x2]
-
         img_rgb = cv2.cvtColor(cv2.resize(img_bgr, (128, 128)), cv2.COLOR_BGR2RGB)
         ref_tensor = torch.from_numpy(img_rgb).permute(2, 0, 1).float().unsqueeze(0).to(self.device) / 255.0
 
