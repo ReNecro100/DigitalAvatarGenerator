@@ -49,6 +49,9 @@ class DigitalAvatarPipeline:
             :param text: текст, который нужно озвучить
             :return: аудио-файл в формате .wav с озвученным текстом
             """
+        if not text or not text.strip():
+            raise ValueError("Текст не может быть пустым.")
+
         temp_wav = "temp_speech.wav"
         _, waveform_16k = self.tts.synthesize(text=text, output_wav_path=temp_wav)
 
