@@ -88,7 +88,9 @@ class DigitalAvatarPipeline:
         face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
         faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
 
-        if len(faces) > 0:
+        if len(faces)==0:
+            raise ValueError("На изображении отсутствуют лица")
+        else:
             # Берём самое крупное найденное лицо и добавляем отступ 30% для причёски и шеи
             x, y, w, h = max(faces, key=lambda rect: rect[2] * rect[3])
             pad_w, pad_h = int(w * 0.15), int(h * 0.15)
@@ -105,7 +107,7 @@ class DigitalAvatarPipeline:
     def create_avatar_video(self, photo_path: str, text: str) -> bytes:
         """
     Создание цифрового аватара (анимешная версия человека что-то говорит)
-    :param photo: фото пользователя, на основе которого будет создаваться аватар
+    :param photo_path: фото пользователя, на основе которого будет создаваться аватар
     :param text: текст, который прочитает аватар
     :return: видео, где анимешная версия человека что-то говорит
     """

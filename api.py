@@ -6,7 +6,8 @@ from pipeline import DigitalAvatarPipeline
 
 app = FastAPI()
 
-CHECKPOINTS_DIR = "checkpoints"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CHECKPOINTS_DIR = os.path.join(BASE_DIR, "checkpoints")
 
 creator = DigitalAvatarPipeline(
         os.path.join(CHECKPOINTS_DIR, "tacotron2_ruslan_best.pth"),
@@ -15,7 +16,7 @@ creator = DigitalAvatarPipeline(
     )
 
 @app.post("/text_to_speech")
-def text_to_speech(text: str):
+def text_to_speech(text: str = Form(...)):
     """
     Синтез речи через встроенный TTS-модуль
     :param text: текст, который нужно озвучить
